@@ -1,0 +1,77 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Server URL (optional - overrides APP_URL.txt)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: "Play Store"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project files
+        run: node setup.js
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set server URL (only if typed in manually)
+        if: ${{ github.event.inputs.app_url != '' }}
+        env:
+          APP_URL_INPUT: ${{ github.event.inputs.app_url }}
+        run: echo "$APP_URL_INPUT" > APP_URL.txt
+
+      - name: Make app icons from plogo.png
+        run: |
+          [ -f plogo.png ] && cp plogo.png public/plogo.png || true
+          pip install pillow
+          python scripts/make_icons.py
+
+      - name: Set app name
+        run: |
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="app_name">%s</string>\n</resources>\n' "$APP_NAME" > android/app/src/main/res/values/strings.xml
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleRelease -PVERSION_CODE=${{ github.run_number }} --no-daemon --console=plain
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/Play-Store.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Play-Store-apk
+          path: out/Play-Store.apk
+
+      - name: Publish to Releases (direct download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: out/Play-Store.apk
+          
